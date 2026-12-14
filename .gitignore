@@ -1,0 +1,7 @@
+# Signing certificate and its password: never commit.
+signing/
+# Release builds.
+dist/
+# ffmpeg binaries come from the ps-record-ffmpeg release (see generator/ps-record-legacy/bin/README.md).
+generator/ps-record-legacy/bin/ffmpeg
+generator/ps-record-legacy/bin/ffmpeg.exe

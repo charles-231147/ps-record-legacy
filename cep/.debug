@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Developer only: opens the panel's Chrome DevTools at http://localhost:8098. Leave out of releases. -->
+<ExtensionList>
+  <Extension Id="com.tianyiwang.timelapse.legacy.panel">
+    <HostList>
+      <Host Name="PHSP" Port="8098" />
+      <Host Name="PHXS" Port="8098" />
+    </HostList>
+  </Extension>
+</ExtensionList>

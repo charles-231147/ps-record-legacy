@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; }
+    body { font-family: sans-serif; font-size: 11px; color: #e0e0e0; background: #535353; }
+    body.light { color: #222; }
+    #scrollArea { position: absolute; top: 0; bottom: 0; left: 0; right: 0; overflow-y: auto; padding: 8px; }
+    .row { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; margin-bottom: 6px; }
+    .row label { -webkit-flex: 1; flex: 1; }
+    .row input[type="number"] { width: 60px; }
+    .stat { margin-right: 12px; }
+    .section { border-top: 1px solid rgba(128, 128, 128, 0.5); margin-top: 10px; padding-top: 8px; }
+    .title { font-weight: bold; margin-bottom: 6px; }
+    .pre { white-space: pre-wrap; margin-top: 6px; }
+    .warning { color: #f0b040; }
+    button { margin-right: 6px; }
+    #cancelDelete, #cancelExport, #progressTrack, #ffmpegCommand, #devSection { display: none; }
+    #progressTrack { height: 6px; margin-bottom: 6px; border: 1px solid rgba(128, 128, 128, 0.8); }
+    #progressBar { height: 6px; width: 0; background: currentColor; }
+    #ffmpegCommand { width: 100%; height: 90px; margin-top: 6px; box-sizing: border-box; }
+    #libraryToggle { font-weight: bold; }
+    #libraryBody, #libraryRefresh, #libraryMore { display: none; }
+    .libRow { border-top: 1px solid rgba(128, 128, 128, 0.4); padding: 4px 0; }
+    .libTop { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; cursor: pointer; }
+    .libThumbBox { width: 48px; height: 32px; margin-right: 8px; overflow: hidden; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; background: rgba(128, 128, 128, 0.15); -webkit-flex: none; flex: none; }
+    .libThumb { max-width: 48px; max-height: 32px; }
+    .libText { -webkit-flex: 1; flex: 1; overflow: hidden; }
+    .libName { font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .libSummary { opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .libArrow { width: 14px; text-align: right; }
+    .libWarning { color: #f0b040; }
+    .libDetails { padding: 4px 0 2px 56px; }
+    .libPath { width: 100%; margin-top: 4px; box-sizing: border-box; }
+    .libButtons { -webkit-flex-wrap: wrap; flex-wrap: wrap; margin-top: 4px; margin-bottom: 0; }
+    .libButtons button { margin-bottom: 2px; }
+    .libRename { margin-top: 4px; margin-bottom: 0; }
+    .libRenameInput { -webkit-flex: 1; flex: 1; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <div id="scrollArea">
+  <div class="pre warning" id="connection"></div>
+  <div id="controls">
+    <div class="row">
+      <button id="startPause" disabled>Record this file</button>
+    </div>
+    <div class="row">
+      <span class="stat" id="state">No file open</span>
+      <span class="stat">Frames: <span id="frameCount">0</span></span>
+      <span class="stat">Disk: <span id="diskSize">0 KB</span></span>
+      <span class="stat">Duplicates skipped: <span id="duplicateCount">0</span></span>
+    </div>
+    <div class="pre warning" id="saveWarning"></div>
+
+    <div class="section">
+      <div class="title">Capture</div>
+      <div class="row">
+        <label for="mode">Capture trigger</label>
+        <select id="mode">
+          <option value="interval" selected>Every X seconds</option>
+          <option value="history">Every N canvas changes</option>
+          <option value="both">Both</option>
+        </select>
+      </div>
+      <div class="row"><label for="intervalSeconds">Seconds between captures</label><input id="intervalSeconds" type="number" min="1" value="10"></div>
+      <div class="row"><label for="historyCount">Canvas changes between captures</label><input id="historyCount" type="number" min="1" value="5"></div>
+      <div class="row"><label for="idleSeconds">Pause when idle for (seconds)</label><input id="idleSeconds" type="number" min="1" value="30"></div>
+      <div class="row"><label for="recordByDefault">Record files automatically</label><input id="recordByDefault" type="checkbox" checked></div>
+      <div class="row"><label for="activeOnly">Capture active document only</label><input id="activeOnly" type="checkbox" checked></div>
+      <div class="row">
+        <label for="duplicateSensitivity">Duplicate sensitivity (higher skips more): <span id="duplicateSensitivityValue">0.1</span></label>
+      </div>
+      <div class="row"><input id="duplicateSensitivity" type="range" min="0" max="10" step="0.1" value="0.1" style="-webkit-flex: 1; flex: 1"></div>
+    </div>
+
+    <div class="section">
+      <div class="title">Video</div>
+      <div class="row">
+        <label for="resolution">Resolution (saved frames and video)</label>
+        <select id="resolution">
+          <option value="360">360p (640 long edge)</option>
+          <option value="720">720p (1280 long edge)</option>
+          <option value="1080" selected>1080p (1920 long edge)</option>
+          <option value="1440">1440p (2560 long edge)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="lengthMode">Video length</label>
+        <select id="lengthMode">
+          <option value="fps" selected>Show every frame</option>
+          <option value="duration">Set total duration</option>
+        </select>
+      </div>
+      <div class="row"><label for="fps">Frame rate (frames per second)</label><input id="fps" type="number" min="1" max="120" value="30"></div>
+      <div class="row"><label for="targetSeconds">Total duration (seconds)</label><input id="targetSeconds" type="number" min="1" value="30"></div>
+      <div class="row"><label for="fadeSeconds">Fade into final frame (seconds, 0 for none)</label><input id="fadeSeconds" type="number" min="0" step="0.1" value="1"></div>
+      <div class="row"><label for="holdSeconds">Hold final frame (seconds)</label><input id="holdSeconds" type="number" min="0" value="3"></div>
+      <div class="row">
+        <label for="anchor">Position when a canvas doesn't fill the video</label>
+        <select id="anchor">
+          <option value="center" selected>Centre</option>
+          <option value="top-left">Top left</option>
+          <option value="top">Top</option>
+          <option value="top-right">Top right</option>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+          <option value="bottom-left">Bottom left</option>
+          <option value="bottom">Bottom</option>
+          <option value="bottom-right">Bottom right</option>
+        </select>
+      </div>
+      <div class="row"><label for="background">Background colour (#RRGGBB)</label><input id="background" type="text" value="#000000" style="width: 70px"></div>
+      <div class="row">
+        <button id="exportVideo" disabled>Export MP4</button>
+        <button id="cancelExport">Cancel</button>
+      </div>
+      <div class="row">
+        <button id="exportImages" disabled>Export pictures + ffmpeg command</button>
+      </div>
+      <div id="progressTrack"><div id="progressBar"></div></div>
+      <div class="pre" id="exportStatus"></div>
+      <textarea id="ffmpegCommand" readonly></textarea>
+    </div>
+
+    <div class="section">
+      <div class="title">Frames folder</div>
+      <div class="pre" id="storagePath"></div>
+      <div class="row" style="margin-top: 6px">
+        <button id="changeStorage">Change folder</button>
+        <button id="defaultStorage">Use default</button>
+      </div>
+      <div class="pre" id="storageMessage"></div>
+    </div>
+
+    <div class="section">
+      <div class="row">
+        <button id="libraryToggle">&#9656; Library</button>
+        <button id="libraryRefresh">Refresh</button>
+      </div>
+      <div id="libraryBody">
+        <div class="pre" id="libraryMessage"></div>
+        <div id="libraryList"></div>
+        <div class="row" style="margin-top: 4px"><button id="libraryMore">Show more</button></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="row">
+        <button id="deleteFrames" disabled>Delete this session's frames</button>
+        <button id="cancelDelete">Cancel</button>
+      </div>
+    </div>
+
+    <div class="section" id="devSection">
+      <div class="title">Developer</div>
+      <div class="pre" id="devStatus"></div>
+    </div>
+  </div>
+  </div>
+
+  <script src="js/panel.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+ffmpeg in PS Record (legacy)
+
+Version: FFmpeg 9.1 with x264 (stable, commit b35605ace3ddf7c1a5d67a2eb553f034aef41d55),
+a static build with only what PS Record needs (JPEG in, H.264 MP4 out).
+Licence: GNU General Public License, version 2 or later (see ffmpeg-LICENSE.txt).
+
+Built by: https://github.com/charles-231147/ps-record-ffmpeg
+Release, with the binaries and the exact source code they were built from:
+  https://github.com/charles-231147/ps-record-ffmpeg/releases/tag/v9.1-1
+The release's build-info.txt lists each source archive's sha256 and the configure lines.
+
+Original sources:
+  https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+  https://code.videolan.org/videolan/x264
