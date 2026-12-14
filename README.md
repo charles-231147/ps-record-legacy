@@ -208,14 +208,9 @@ Large canvas (6000x6000, transparent, CC 2017), 2026-12-13:
       neighbour ~300 ms (jagged text). Colour conversion and cropping made no real difference.
 - [x] The hitch was felt because capture ran 1–2 s after a stroke, often as the next one began.
       Capture now runs straight after the stroke-end event, as F_Record does
-- [x] Still hitched. F_Record's way of asking (unscaled rectangle + `maxDimension`) is no cheaper at
-      the same size (~350 ms at 1920; ~170 ms only because it reads 1440), and it makes more
-      requests per capture than this plugin does
 - [x] The layer list (~0.12 s) is now reused between ordinary strokes, and read again when an event
       shows layers added, removed, reordered, shown or hidden, or the canvas changed, and at least
       once a minute
-- [x] Re-tested 2026-12-13: painting "feels a lot better". A CC 2017 stroke event carries layer
-      keys `id, bounds, pixels`, so the list was read once and reused for the other 15 captures
 - [x] Adding, hiding and showing a layer each made the list be read again (4 reads, 18 reuses);
       frames left out the hidden layer and brought it back when shown
 - [x] Reordering layers, undo, and hiding/showing with the eye icons: each frame matched the canvas
