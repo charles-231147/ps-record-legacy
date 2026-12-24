@@ -7,7 +7,7 @@ It works in **Photoshop CC 2017 (18.0) and later**, on Windows 10 or later and o
 > **Photoshop 2025 or newer?** Use the regular PS Record plugin instead. Don't install both in
 > the same Photoshop: each one records on its own, so every frame is saved twice.
 
-Status: **0.2.0.** Tested on Windows in Photoshop CC 2017, CC 2019 and 2026. The Mac build is
+Status: **0.3.0.** Painting time was tested on Windows in Photoshop CC 2017. The rest was tested on Windows in Photoshop CC 2017, CC 2019 and 2026. The Mac build is
 made and smoke-tested on GitHub's Macs but not yet tried in Photoshop on a Mac. See "Testing" below.
 
 ## How it works
@@ -81,6 +81,17 @@ they run. It works like the Library in PS Record 1.5, and the two read each othe
 A session's folder follows its file: after Save As, or opening a file that was renamed, the folder
 takes the new name, unless the Library gave it its own. No folder is renamed during an export.
 
+## Painting time
+
+The panel and the Library show how long you've painted on each file, as in PS Record 1.6. It counts
+for every file you change, even with recording off, and pauses after 15 seconds without a change or
+when you switch files. It's stored in the file's metadata, so save your file to keep it, and either
+plugin carries on from the other's total. Two differences from the regular plugin:
+
+- Photoshop being in the background doesn't stop the clock at once; the 15 seconds do.
+- Undo brings back an older stored total, and Generator can't tell an undo from a stroke. The total
+  is corrected within about a minute, so saving straight after an undo can lose a little more time.
+
 ## Video quality
 
 Exports use constant quality (x264 CRF 18, and quantizer 12 for the final hold, which starts on a
@@ -128,7 +139,8 @@ ps-record-legacy/
     main.js                     start-up, events, commands from the panel
     lib/shared.js               ES5 ports of the regular plugin's pure logic
     lib/capture.js              the capture loop
-    lib/link.js, jsx/link.jsx   the file's session ID in XMP
+    lib/painting.js             painting time for every open file
+    lib/link.js, jsx/link.jsx   the file's session ID and painting time in XMP
     lib/store.js                sessions, settings, recording choices on disk
     lib/exporter.js             MP4 export with ffmpeg, and the pictures + command fallback
     lib/server.js               local connection to the panel
@@ -225,6 +237,7 @@ Large canvas (6000x6000, transparent, CC 2017), 2026-12-13:
 
 Not yet checked:
 
+- [ ] Painting time in CC 2019 and 2026 (all checks passed in CC 2017 on 2026-12-24)
 - [ ] Selection-only and layer-select events don't count as changes
 - [ ] The panel's help text when Generator is off
 - [ ] Mac: ffmpeg runs after download (quarantine), on Intel and Apple Silicon

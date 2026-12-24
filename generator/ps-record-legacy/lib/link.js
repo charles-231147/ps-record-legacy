@@ -11,9 +11,14 @@ function createDocumentLink(options) {
   const store = options.store;
   const createSessionId = options.createSessionId;
 
-  // Returns { name, path, sessionId, written, error }.
-  function runLinkScript(documentId, writeSessionId) {
-    return Promise.resolve(generator.evaluateJSXFile(LINK_JSX, { documentId: documentId, writeSessionId: writeSessionId || "" }))
+  // Returns { name, path, sessionId, written, paintedMs, paintedEstimated, paintWritten, error }.
+  function runLinkScript(documentId, writeSessionId, paintTime) {
+    return Promise.resolve(generator.evaluateJSXFile(LINK_JSX, {
+      documentId: documentId,
+      writeSessionId: writeSessionId || "",
+      writePaintedMs: paintTime ? String(Math.round(paintTime.ms)) : "",
+      writePaintedEstimated: Boolean(paintTime && paintTime.estimated)
+    }))
       .then(function (value) {
         const result = typeof value === "string" ? JSON.parse(value) : value;
         if (!result || typeof result !== "object") throw new Error("the link script returned nothing");
@@ -64,7 +69,26 @@ function createDocumentLink(options) {
     });
   }
 
-  return { ensureStamped: ensureStamped, findExisting: findExisting, resolve: resolve };
+  // The file's painting time as { ms, estimated }, or null if it has none. Fails if the metadata
+  // can't be read, so the caller never mistakes that for no time.
+  function readPaintTime(documentId) {
+    return runLinkScript(documentId, "").then(function (info) {
+      if (info.error) throw new Error(info.error);
+      const ms = info.paintedMs ? Number(info.paintedMs) : NaN;
+      return isFinite(ms) && ms >= 0 ? { ms: ms, estimated: info.paintedEstimated === "true" } : null;
+    });
+  }
+
+  // Returns false if it wasn't written: the script leaves a file alone unless it is in front and
+  // already has unsaved changes, so this never causes a save prompt.
+  function writePaintTime(documentId, paintTime) {
+    return runLinkScript(documentId, "", paintTime).then(function (info) {
+      if (info.error) throw new Error(info.error);
+      return info.paintWritten === "true";
+    });
+  }
+
+  return { ensureStamped: ensureStamped, findExisting: findExisting, readPaintTime: readPaintTime, resolve: resolve, writePaintTime: writePaintTime };
 }
 
 module.exports = { createDocumentLink: createDocumentLink };

@@ -23,6 +23,7 @@ function buildLibrary(options) {
       fileName: manifest.documentName || "",
       frameCount: manifest.frames.length,
       totalBytes: lib.totalBytes(manifest),
+      painted: lib.paintTimeOf(manifest), // As of the last saved frame.
       createdAt: numberOrNull(manifest.createdAt),
       lastCaptureAt: last ? numberOrNull(last.timestamp) : null,
       lastFramePath: last ? path.join(session.dir, "frames", last.file) : null,

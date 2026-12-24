@@ -301,7 +301,14 @@ function fakeGenerator(options) {
     linkCalls: [],
     evaluateJSXFile: function (file, params) {
       this.linkCalls.push(params);
-      return Promise.resolve(JSON.stringify({ name: "Painting.psd", path: "C:\\art\\Painting.psd", sessionId: options.xmpId || "", written: params.writeSessionId, error: "" }));
+      if (options.noAnswer && options.noAnswer(this.linkCalls.length)) return new Promise(function () {});
+      const wrote = Boolean(params.writePaintedMs) && !options.fileSaved;
+      const answer = JSON.stringify({ name: "Painting.psd", path: "C:\\art\\Painting.psd", sessionId: options.xmpId || "", written: params.writeSessionId, paintedMs: options.paintedMs || "", paintedEstimated: options.paintedEstimated || "", paintWritten: wrote ? "true" : "", error: options.linkError || "" });
+      if (wrote) {
+        options.paintedMs = params.writePaintedMs;
+        if (params.writePaintedEstimated) options.paintedEstimated = "true";
+      }
+      return Promise.resolve(answer);
     },
     getDocumentInfo: function () {
       this.infoCalls += 1;
@@ -335,20 +342,22 @@ function captureSetup(options) {
   const states = storeLib.createRecordingStates(path.join(root, "recording-states.json"));
   const link = linkLib.createDocumentLink({ generator: generator, store: store, createSessionId: function () { return "snew-1"; } });
   let clock = 100000;
-  const controller = captureLib.createCaptureController({ generator: generator, lib: lib, store: store, link: link, recordingStates: states, now: function () { return clock; } });
+  const controller = captureLib.createCaptureController({ generator: generator, lib: lib, store: store, link: link, recordingStates: states, stepTimeoutMs: options && options.stepTimeoutMs, now: function () { return clock; } });
   controller.setSettings({ mode: "history", historyCount: 1, idleSeconds: 30, settleSeconds: 1, resolution: "720" });
   controller.onCurrentDocumentChanged(7);
   const setup = {
     generator: generator,
     controller: controller,
     root: root,
+    store: store,
     pending: Promise.resolve(),
     advance: function (ms) { clock += ms; },
     // A stroke ends. The controller isn't started in these tests (no real timer), so the check
-    // that the event would start is run here.
+    // that the event would start is run here, after any painting time write the event started
+    // (a started controller does the same).
     paint: function (event) {
       controller.onImageChanged(event || { id: 7, layers: [{ id: 1, pixels: true }] });
-      setup.pending = setup.pending.then(function () { return controller.check(); });
+      setup.pending = setup.pending.then(function () { return controller.waitUntilIdle(); }).then(function () { return controller.check(); });
     }
   };
   return setup;
@@ -684,6 +693,181 @@ test("export: cancelling stops ffmpeg and removes the partial file", function ()
     assert.strictEqual(error.message, "Export cancelled.");
     assert.ok(!fs.existsSync(out));
     assert.ok(!fs.existsSync(out + ".partial"));
+  });
+});
+
+// ---- painting time ----
+
+// Lets every promise that is ready finish.
+function settle() {
+  return new Promise(function (resolve) { setTimeout(resolve, 5); });
+}
+
+// Each step is [seconds to wait, whether a stroke ends then]. Runs the painting timer every second.
+function paintSteps(setup, steps) {
+  return steps.reduce(function (chain, step) {
+    return chain.then(function () {
+      let seconds = Promise.resolve();
+      for (let i = 0; i < step[0]; i += 1) {
+        seconds = seconds.then(function () {
+          setup.advance(1000);
+          setup.controller.onCurrentDocumentChanged(7);
+        });
+      }
+      return seconds.then(function () {
+        if (step[1]) setup.controller.onImageChanged({ id: 7, layers: [{ id: 1, pixels: true }] });
+      }).then(settle);
+    });
+  }, setup.controller.check({ timer: true }).then(function () {
+    setup.controller.onCurrentDocumentChanged(7);
+  }).then(settle));
+}
+
+function paintWrites(setup) {
+  return setup.generator.linkCalls.filter(function (params) { return params.writePaintedMs; }).map(function (params) { return params.writePaintedMs; });
+}
+
+test("painting time counts with recording off, stops after 15 seconds, and is written to the file", function () {
+  const setup = captureSetup({});
+  setup.controller.setSettings({ recordByDefault: false });
+  return paintSteps(setup, [[1, true], [10, true], [50, false]]).then(function () {
+    assert.deepStrictEqual(setup.controller.painting.timeFor(7), { ms: 25000, estimated: false });
+    assert.deepStrictEqual(paintWrites(setup), ["25000"]);
+    assert.strictEqual(setup.controller.summary().frames, 0);
+    assert.strictEqual(setup.controller.summary().paintedText, "0m");
+  });
+});
+
+test("painting time adds to what the file has, and is written each minute after a stroke", function () {
+  const setup = captureSetup({ paintedMs: "600000", paintedEstimated: "true" });
+  const steps = [];
+  for (let i = 0; i < 8; i += 1) steps.push([10, true]);
+  return paintSteps(setup, steps).then(function () {
+    assert.deepStrictEqual(setup.controller.painting.timeFor(7), { ms: 670000, estimated: true });
+    assert.deepStrictEqual(paintWrites(setup), ["660000"]);
+    assert.strictEqual(setup.controller.summary().paintedText, "about 11m");
+  });
+});
+
+test("painting time: a saved file is asked once, and an unreadable one is never written", function () {
+  const saved = captureSetup({ fileSaved: true });
+  const broken = captureSetup({ linkError: "no XMP" });
+  return paintSteps(saved, [[1, true], [60, false], [30, false]]).then(function () {
+    assert.strictEqual(paintWrites(saved).length, 1);
+    return paintSteps(broken, [[1, true], [60, false]]);
+  }).then(function () {
+    assert.deepStrictEqual(paintWrites(broken), []);
+    assert.strictEqual(broken.controller.painting.timeFor(7), null);
+    assert.strictEqual(broken.controller.summary().paintedText, "-");
+  });
+});
+
+test("a stroke that starts a painting time write is still captured", function () {
+  const setup = captureSetup({});
+  setup.controller.setSettings({ mode: "history", historyCount: 1, idleSeconds: 1000, resolution: "720" });
+  setup.controller.start();
+  const stroke = function (red) {
+    setup.generator.setColor([255, red, 0, 0]);
+    setup.controller.onImageChanged({ id: 7, layers: [{ id: 1, pixels: true }] });
+    return settle().then(function () { return setup.controller.waitUntilIdle(); });
+  };
+  return settle().then(function () { setup.controller.onCurrentDocumentChanged(7); return settle(); })
+    .then(function () { return stroke(10); })
+    .then(function () { setup.advance(61000); return stroke(90); })
+    .then(function () {
+      setup.controller.pause();
+      assert.strictEqual(paintWrites(setup).length, 1);
+      assert.strictEqual(setup.controller.summary().frames, 2, setup.controller.diagnostics.lastError);
+    });
+});
+
+test("painting time: a failed lookup is tried again after a minute", function () {
+  const options = { linkError: "busy" };
+  const setup = captureSetup(options);
+  setup.controller.setSettings({ recordByDefault: false });
+  return paintSteps(setup, [[1, true], [20, false]]).then(function () {
+    assert.strictEqual(setup.controller.painting.timeFor(7), null);
+    options.linkError = "";
+    return setup.controller.check({ timer: true });
+  }).then(function () {
+    assert.strictEqual(setup.controller.painting.timeFor(7), null);
+    setup.advance(60000);
+    return setup.controller.check({ timer: true });
+  }).then(function () { return paintSteps(setup, [[2, false]]); }).then(function () {
+    assert.deepStrictEqual(setup.controller.painting.timeFor(7), { ms: 15000, estimated: false });
+    assert.deepStrictEqual(paintWrites(setup), ["15000"]);
+  });
+});
+
+test("painting time: a read that never answers is given up on, and tried again", function () {
+  // The first call is the session lookup, the second the painting time.
+  const setup = captureSetup({ stepTimeoutMs: 20, noAnswer: function (call) { return call === 2; } });
+  setup.controller.setSettings({ recordByDefault: false });
+  return paintSteps(setup, [[1, true]]).then(function () {
+    return new Promise(function (resolve) { setTimeout(resolve, 60); });
+  }).then(function () {
+    assert.ok(/did not finish/.test(setup.controller.painting.diagnostics.lastError));
+    return paintSteps(setup, [[10, false], [10, false]]);
+  }).then(function () {
+    assert.deepStrictEqual(paintWrites(setup), ["15000"]);
+  });
+});
+
+test("painting time: an unplugged frames drive is not taken for a deleted timelapse", function () {
+  const setup = captureSetup({ xmpId: "sold-1" });
+  setup.controller.setSettings({ recordByDefault: false });
+  const folder = path.join(setup.root, "drive");
+  setup.store.setRoot(folder);
+  return paintSteps(setup, [[1, true], [20, false]]).then(function () {
+    assert.strictEqual(setup.controller.painting.timeFor(7), null);
+    assert.deepStrictEqual(paintWrites(setup), []);
+    fs.mkdirSync(folder);
+    setup.advance(60000);
+    return setup.controller.check({ timer: true });
+  }).then(function () { return paintSteps(setup, [[2, false]]); }).then(function () {
+    assert.deepStrictEqual(paintWrites(setup), ["15000"]);
+  });
+});
+
+test("painting time: opening a file counts nothing and writes nothing", function () {
+  const setup = captureSetup({});
+  return paintSteps(setup, [[90, false]]).then(function () {
+    assert.deepStrictEqual(setup.controller.painting.timeFor(7), { ms: 0, estimated: false });
+    assert.deepStrictEqual(paintWrites(setup), []);
+  });
+});
+
+// With the real timers: in CC 2017's Node both fire before any promise runs, so capture always
+// looks busy to the painting timer.
+test("painting time: the last write happens while capture's own timer is running", function () {
+  const setup = captureSetup({});
+  setup.controller.setSettings({ recordByDefault: false });
+  setup.controller.start();
+  setup.controller.startPainting();
+  const wait = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
+  return wait(1200).then(function () {
+    setup.controller.onCurrentDocumentChanged(7);
+    return settle();
+  }).then(function () {
+    setup.controller.onImageChanged({ id: 7, layers: [{ id: 1, pixels: true }] });
+    setup.advance(20000);
+    return wait(2500);
+  }).then(function () {
+    setup.controller.pause();
+    setup.controller.painting.stop();
+    assert.deepStrictEqual(paintWrites(setup), ["15000"]);
+  });
+});
+
+test("deleting frames keeps the painting time, saving an estimate", function () {
+  const store = storeLib.createSessionStore({ lib: lib, root: tempDir() });
+  const write = function (file) { fs.writeFileSync(file, new Buffer([1])); };
+  return store.openSession("s1", "Doc", 5).then(function (session) {
+    return store.saveFrame(session, write, { docWidth: 1, docHeight: 1, timestamp: 1000, historyMarker: 1 })
+      .then(function () { return store.saveFrame(session, write, { docWidth: 1, docHeight: 1, timestamp: 11000, historyMarker: 2 }); })
+      .then(function () { return store.deleteFrames(session); });
+  }).then(function () { return store.readSession("s1"); }).then(function (session) {
+    assert.deepStrictEqual(lib.paintTimeOf(session.manifest), { ms: 10000, estimated: true });
   });
 });
 

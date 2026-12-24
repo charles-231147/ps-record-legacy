@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- PS Record (legacy) panel. CSXS 7 is Photoshop CC 2017; later Photoshop versions load it too. -->
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.tianyiwang.timelapse.legacy" ExtensionBundleVersion="0.2.0" ExtensionBundleName="PS Record (legacy)"
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.tianyiwang.timelapse.legacy" ExtensionBundleVersion="0.3.0" ExtensionBundleName="PS Record (legacy)"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.tianyiwang.timelapse.legacy.panel" Version="0.2.0" />
+    <Extension Id="com.tianyiwang.timelapse.legacy.panel" Version="0.3.0" />
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>

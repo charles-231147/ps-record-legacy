@@ -10,6 +10,8 @@
 // tell whether a stroke is in progress. For the same reason there is no settling wait here.
 "use strict";
 
+const createPaintTracker = require("./painting.js").createPaintTracker;
+
 const TICK_MS = 1000;
 const STEP_TIMEOUT_MS = 60000;
 // Reading a 6000x6000 canvas took about 1.5 s on CC 2017, but now and then Photoshop never answers
@@ -17,6 +19,8 @@ const STEP_TIMEOUT_MS = 60000;
 const PIXELS_TIMEOUT_MS = 15000;
 const RETRY_DELAY_MS = 3000;
 const STAMP_RECHECK_MS = 5 * 60 * 1000;
+// A failed session lookup can take up to STEP_TIMEOUT_MS, so it isn't repeated often.
+const LOOKUP_RETRY_MS = 60000;
 const JPEG_QUALITY = 85;
 
 // Layer keys that don't change what the canvas looks like.
@@ -149,6 +153,8 @@ function createCaptureController(deps) {
   const documents = {}; // document id -> record
   const diagnostics = { lastReason: "", lastError: "", lastCaptureMs: 0, skippedErrors: 0, lastDifference: null, saveError: "", timing: {}, lastEventKeys: "", lastLayerKeys: "", pixelTimeouts: 0, layerInfoReads: 0, layerInfoReused: 0 };
 
+  const painting = createPaintTracker({ lib: lib, link: link, sessionLookup: sessionLookup, runExclusive: runExclusive, withTimeout: withTimeout, now: now });
+
   function withTimeout(promise, what, limitMs) {
     let handle = null;
     const timeout = new Promise(function (resolve, reject) {
@@ -181,6 +187,7 @@ function createCaptureController(deps) {
     diagnostics.lastEventKeys = Object.keys(event).join(", ");
     if (event.closed) {
       delete documents[event.id];
+      painting.forget(event.id);
       if (activeDocumentId === event.id) activeDocumentId = null;
       return;
     }
@@ -190,7 +197,10 @@ function createCaptureController(deps) {
     if (event.layers) diagnostics.lastLayerKeys = layerKeysOf(event);
     if (!keepsLayerList(event)) forgetLayerInfo(record);
     if (isPictureChange(event)) {
+      // Seen before and after counting, so an edit on a file that just came to the front counts.
+      if (activeDocumentId === event.id) painting.observe(event.id, record.changes);
       record.changes += 1;
+      checkPainting();
       if (running) check();
     }
   }
@@ -224,6 +234,26 @@ function createCaptureController(deps) {
 
   function onCurrentDocumentChanged(documentId) {
     activeDocumentId = typeof documentId === "number" ? documentId : null;
+    checkPainting();
+  }
+
+  function checkPainting() {
+    painting.check(activeDocumentId, activeDocumentId === null ? null : recordFor(activeDocumentId).changes);
+  }
+
+  // The painting timer's check. Capture has its own one-second timer, and in CC 2017's Node (4)
+  // both can fire before any promise runs, so capture still looks busy here every single time.
+  // Waiting for it, instead of skipping, is what lets the last write happen.
+  function timerCheckPainting() {
+    if (busy) waitUntilIdle().then(checkPainting);
+    else checkPainting();
+  }
+
+  // { session } once a document's earlier session has been looked for (session is null if it has
+  // none), or null if that hasn't finished or didn't work.
+  function sessionLookup(documentId) {
+    const record = documents[documentId];
+    return record && (record.session || record.lookedUp) ? { session: record.session } : null;
   }
 
   // ---- capture ----
@@ -333,6 +363,13 @@ function createCaptureController(deps) {
         const comparison = lib.compareToLastKept(frames[frames.length - 1], candidate, duplicateThreshold);
         diagnostics.lastDifference = comparison.difference;
         const details = Object.assign({}, candidate, { timestamp: now(), historyMarker: marker });
+        // The Library can't read a closed file's metadata, so the timelapse keeps a copy to show.
+        const painted = painting.timeFor(record.id);
+        if (painted) {
+          record.session.manifest.paintedMs = painted.ms;
+          if (painted.estimated) record.session.manifest.paintedEstimated = true;
+          else delete record.session.manifest.paintedEstimated;
+        }
         const writeJpeg = function (file) {
           const encodeStartedAt = now();
           return generator.savePixmap(pixmap, file, { format: "jpg", quality: JPEG_QUALITY, ppi: 72, padding: padding })
@@ -356,6 +393,12 @@ function createCaptureController(deps) {
 
   // ---- per-document checks ----
 
+  // Once per file, and again after a while if it failed and no session has been opened since.
+  function lookUpDue(record) {
+    if (!record.looked) return true;
+    return !record.session && !record.lookedUp && now() >= record.lookUpAgainAt;
+  }
+
   function lookUp(record) {
     record.looked = true;
     return withTimeout(link.findExisting(record.id), "Looking up the session").then(function (result) {
@@ -363,6 +406,8 @@ function createCaptureController(deps) {
       record.path = result.info.path || "";
       const found = result.found;
       if (found) record.knownSessionId = found.sessionId;
+      // Unreadable metadata may still hold an ID.
+      else if (result.info.error) throw new Error(result.info.error);
       return found ? withTimeout(store.readSession(found.sessionId), "Reading the session").then(function (session) {
         if (session && !record.session) {
           record.session = session;
@@ -372,10 +417,15 @@ function createCaptureController(deps) {
           // Nothing is capturing now, so the folder can take the file's current name.
           return followName(record);
         }
+        // An unplugged drive must not pass for a deleted timelapse.
+        if (!session && !store.rootAvailable()) throw new Error("the frames folder isn't available");
         return null;
       }) : null;
-    }).then(null, function (error) {
+    }).then(function () {
+      record.lookedUp = true;
+    }, function (error) {
       diagnostics.lastError = "session lookup: " + messageOf(error);
+      record.lookUpAgainAt = now() + LOOKUP_RETRY_MS;
     }).then(function () {
       const saved = record.knownSessionId ? recordingStates.get(record.knownSessionId) : undefined;
       record.savedRecording = saved !== undefined ? saved : (record.path ? recordingStates.get(record.path) : undefined);
@@ -401,7 +451,7 @@ function createCaptureController(deps) {
   // fromTimer: a timer check keeps the state up to date but never captures.
   function checkDocument(record, fromTimer) {
     return Promise.resolve()
-      .then(function () { return record.looked ? null : lookUp(record); })
+      .then(function () { return lookUpDue(record) ? lookUp(record) : null; })
       .then(function () {
         if (!isRecording(record)) {
           diagnostics.lastReason = "recording is off for this file";
@@ -443,13 +493,27 @@ function createCaptureController(deps) {
     recheck = false;
     return targetRecords().reduce(function (chain, record) {
       return chain.then(function () { return checkDocument(record, fromTimer); });
-    }, Promise.resolve()).then(function () {
-      busy = false;
-      if (recheck && running) return check();
-      const waiters = idleWaiters;
-      idleWaiters = [];
-      waiters.forEach(function (resolve) { resolve(); });
-      return null;
+    }, Promise.resolve()).then(finishBusy);
+  }
+
+  function finishBusy() {
+    busy = false;
+    if (recheck && running) return check();
+    const waiters = idleWaiters;
+    idleWaiters = [];
+    waiters.forEach(function (resolve) { resolve(); });
+    return null;
+  }
+
+  // For other work that must not overlap a capture. Does nothing if something is in progress; a
+  // capture that comes due meanwhile runs straight after.
+  function runExclusive(work) {
+    if (busy) return Promise.resolve();
+    busy = true;
+    recheck = false;
+    return withTimeout(work(), "Writing the painting time").then(function () { finishBusy(); }, function (error) {
+      finishBusy();
+      throw error;
     });
   }
 
@@ -528,7 +592,12 @@ function createCaptureController(deps) {
       const record = documents[id];
       record.session = null;
       record.looked = false;
+      record.lookedUp = false;
     });
+  }
+
+  function paintedText(painted) {
+    return painted ? lib.formatDuration(painted.ms, painted.estimated) : "-";
   }
 
   function summary() {
@@ -542,6 +611,7 @@ function createCaptureController(deps) {
       exportableFrames: session ? lib.framesForExport(session.manifest).length : 0,
       bytes: session ? lib.totalBytes(session.manifest) : 0,
       duplicates: record ? record.duplicates : 0,
+      paintedText: paintedText(record && painting.timeFor(record.id)),
       sessionId: session ? session.sessionId : "",
       method: record ? record.method : "",
       origin: record ? record.origin : "",
@@ -561,10 +631,13 @@ function createCaptureController(deps) {
     isRunning: function () { return running; },
     onCurrentDocumentChanged: onCurrentDocumentChanged,
     onImageChanged: onImageChanged,
+    painting: painting,
     pause: pause,
     setActiveRecording: setActiveRecording,
     setSettings: setSettings,
     start: start,
+    // Separate from start and pause: painting time counts even while capture is paused.
+    startPainting: function () { painting.start(timerCheckPainting); },
     summary: summary,
     waitUntilIdle: waitUntilIdle
   };

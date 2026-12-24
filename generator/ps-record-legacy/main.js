@@ -162,6 +162,7 @@ function init(generator, config, logger) {
         pluginVersion: pluginVersion,
         document: controller.summary(),
         diagnostics: controller.diagnostics,
+        paintingDiagnostics: controller.painting.diagnostics,
         running: controller.isRunning(),
         exportStatus: exporter.status(),
         settings: settingsStore.all(),
@@ -210,10 +211,14 @@ function init(generator, config, logger) {
     library: function () {
       return Promise.all([store.listSessions(), store.pathsBySession()]).then(function (results) {
         const record = controller.activeRecord();
-        return {
-          activeSessionId: record && record.session ? record.session.sessionId : "",
-          rows: buildLibrary({ lib: lib, sessions: results[0], pathsBySession: results[1], fileExists: fs.existsSync })
-        };
+        const activeSessionId = record && record.session ? record.session.sessionId : "";
+        const rows = buildLibrary({ lib: lib, sessions: results[0], pathsBySession: results[1], fileExists: fs.existsSync });
+        rows.forEach(function (row) {
+          // The open file's own total is newer than the copy saved with its last frame.
+          const painted = (row.sessionId === activeSessionId && controller.painting.timeFor(record.id)) || row.painted;
+          row.paintedText = lib.formatDuration(painted.ms, painted.estimated);
+        });
+        return { activeSessionId: activeSessionId, rows: rows };
       });
     },
     libraryRename: function (args) {
@@ -267,6 +272,7 @@ function init(generator, config, logger) {
         server = started;
         log("PS Record (legacy) " + pluginVersion + " listening on port " + started.port);
         controller.start();
+        controller.startPainting();
         // Which file is in front at launch. Later changes arrive as currentDocumentChanged.
         return Promise.resolve(generator.getDocumentInfo(undefined, { compInfo: false, imageInfo: false, layerInfo: false, expandSmartObjects: false, getTextStyles: false, selectedLayers: false, getCompLayerSettings: false }))
           .then(function (info) { if (info && typeof info.id === "number") controller.onCurrentDocumentChanged(info.id); }, function () {});

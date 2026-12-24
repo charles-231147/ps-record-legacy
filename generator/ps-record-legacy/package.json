@@ -1,6 +1,6 @@
 {
   "name": "ps-record-legacy",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "PS Record (legacy): records a timelapse while you paint, for Photoshop CC 2017 and later.",
   "main": "main.js",
   "generator-core-version": ">=3.8.0",

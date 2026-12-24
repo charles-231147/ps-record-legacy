@@ -194,6 +194,7 @@
     setText(element("frameCount"), String(doc.frames));
     setText(element("diskSize"), formatBytes(doc.bytes));
     setText(element("duplicateCount"), String(doc.duplicates));
+    setText(element("paintingTime"), doc.paintedText);
     setText(element("saveWarning"), state.diagnostics.saveError
       ? "Frames are not being saved. Check the frames folder is available. (" + state.diagnostics.saveError + ")"
       : "");
@@ -417,7 +418,7 @@
     top.appendChild(thumbBox);
     var text = makeElement("div", "libText");
     text.appendChild(makeElement("div", "libName", row.name + (isActive ? " (open now)" : "")));
-    text.appendChild(makeElement("div", "libSummary", row.frameCount + " frames \u00B7 " + formatBytes(row.totalBytes) + " \u00B7 " + formatDate(row.lastCaptureAt || row.createdAt)));
+    text.appendChild(makeElement("div", "libSummary", row.frameCount + " frames \u00B7 " + row.paintedText + " \u00B7 " + formatBytes(row.totalBytes) + " \u00B7 " + formatDate(row.lastCaptureAt || row.createdAt)));
     if (row.documentMissing) text.appendChild(makeElement("div", "libWarning", "File not found"));
     top.appendChild(text);
     var arrow = makeElement("div", "libArrow");
@@ -437,6 +438,7 @@
 
     if (row.title && row.fileName && row.title !== row.fileName) details.appendChild(makeElement("div", "", "File: " + row.fileName));
     details.appendChild(makeElement("div", "", "Started " + formatDate(row.createdAt) + ", last frame " + formatDate(row.lastCaptureAt)));
+    details.appendChild(makeElement("div", "", "Painting time: " + row.paintedText));
     if (row.documentMissing) {
       details.appendChild(makeElement("div", "libWarning", "Not found at " + row.paths.join(", ") + ". It may have been moved, renamed or deleted."));
     }

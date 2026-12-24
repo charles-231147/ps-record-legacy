@@ -228,6 +228,26 @@ function totalBytes(manifest) {
   return framesForExport(manifest).reduce(function (sum, frame) { return sum + frame.bytes; }, 0);
 }
 
+// A pause between frames counts as painting for no longer than this, the same as IDLE_MS.
+const MAX_FRAME_GAP_MS = 15000;
+
+function estimatePaintedMs(frames) {
+  let total = 0;
+  for (let i = 1; i < frames.length; i += 1) {
+    const gap = frames[i].timestamp - frames[i - 1].timestamp;
+    if (gap > 0) total += Math.min(gap, MAX_FRAME_GAP_MS);
+  }
+  return total;
+}
+
+function paintTimeOf(manifest) {
+  if (typeof manifest.paintedMs === "number" && Number.isFinite(manifest.paintedMs)) {
+    return { ms: manifest.paintedMs, estimated: manifest.paintedEstimated === true };
+  }
+  const ms = estimatePaintedMs(framesForExport(manifest));
+  return { ms: ms, estimated: ms > 0 };
+}
+
 function serializeManifest(manifest) {
   return JSON.stringify(manifest);
 }
@@ -422,7 +442,52 @@ function sessionIdOfFolder(folderName) {
   return ID_ONLY.test(name) ? name : null;
 }
 
+// ---- painting time (src/capture/paintTime.js) ----
+
+const IDLE_MS = 15000;
+
+function createClock() {
+  return { countedMs: 0, marker: null, lastTickAt: null, runsUntil: null };
+}
+
+function tick(clock, now, marker) {
+  if (clock.runsUntil !== null) {
+    // The computer's clock was set back: without this, idle time would count until it caught up.
+    if (now < clock.lastTickAt) clock.runsUntil = Math.min(clock.runsUntil, now + IDLE_MS);
+    clock.countedMs += Math.max(0, Math.min(now, clock.runsUntil) - clock.lastTickAt);
+    if (now >= clock.runsUntil) clock.runsUntil = null;
+  }
+  clock.lastTickAt = now;
+  if (marker === null || marker === undefined || marker === clock.marker) return false;
+  const edited = clock.marker !== null;
+  clock.marker = marker;
+  if (edited) clock.runsUntil = now + IDLE_MS;
+  return edited;
+}
+
+function stopClock(clock) {
+  clock.runsUntil = null;
+}
+
+function isRunning(clock) {
+  return clock.runsUntil !== null;
+}
+
+function formatDuration(ms, estimated) {
+  const minutes = Math.floor(Math.max(0, ms) / 60000);
+  const hours = Math.floor(minutes / 60);
+  const text = hours > 0 ? hours + "h " + (minutes % 60) + "m" : minutes + "m";
+  return estimated && minutes > 0 ? "about " + text : text;
+}
+
 module.exports = {
+  // painting time
+  IDLE_MS: IDLE_MS,
+  createClock: createClock,
+  formatDuration: formatDuration,
+  isRunning: isRunning,
+  stopClock: stopClock,
+  tick: tick,
   // session folders
   MAX_NAME_LENGTH: MAX_NAME_LENGTH,
   folderNameFor: folderNameFor,
@@ -449,9 +514,11 @@ module.exports = {
   chooseManifest: chooseManifest,
   createManifest: createManifest,
   createSessionId: createSessionId,
+  estimatePaintedMs: estimatePaintedMs,
   frameFileName: frameFileName,
   framesForExport: framesForExport,
   nextFrameFile: nextFrameFile,
+  paintTimeOf: paintTimeOf,
   parseManifest: parseManifest,
   serializeManifest: serializeManifest,
   setPendingLast: setPendingLast,

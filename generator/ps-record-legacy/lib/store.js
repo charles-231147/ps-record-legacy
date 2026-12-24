@@ -168,6 +168,11 @@ function createSessionStore(options) {
     });
   }
 
+  // False if a chosen frames folder can't be reached, such as on an unplugged drive.
+  function rootAvailable() {
+    return root === options.root || fs.existsSync(root);
+  }
+
   function framePath(session, file) {
     syncDir(session);
     return path.join(session.dir, "frames", file);
@@ -201,7 +206,8 @@ function createSessionStore(options) {
     });
   }
 
-  // Removes the frames but keeps the session, so the document stays linked to it.
+  // Removes the frames but keeps the session, so the document stays linked to it. The painting
+  // time stays too; an estimate has to be saved now, because it comes from the frames.
   function deleteFrames(session) {
     syncDir(session);
     const folder = path.join(session.dir, "frames");
@@ -213,6 +219,9 @@ function createSessionStore(options) {
       const manifest = session.manifest;
       session.manifest = lib.createManifest(manifest.sessionId, manifest.documentName, manifest.createdAt);
       if (manifest.title) session.manifest.title = manifest.title;
+      const painted = lib.paintTimeOf(manifest);
+      if (painted.ms > 0) session.manifest.paintedMs = painted.ms;
+      if (painted.estimated) session.manifest.paintedEstimated = true;
       return writeManifest(session);
     });
   }
@@ -376,6 +385,7 @@ function createSessionStore(options) {
     rememberPath: rememberPath,
     saveFrame: saveFrame,
     savePendingLast: savePendingLast,
+    rootAvailable: rootAvailable,
     setRoot: setRoot
   };
 }
